@@ -38,6 +38,7 @@ extern int delete_module(const char *, unsigned int);
 
 static char sn_buf_auto[SERIALNO_BUF_LEN] = {0};
 static char sn_buf_idb[SERIALNO_BUF_LEN] = {0};
+static char ppid_buf_eeprom[SERIALNO_BUF_LEN] = {0};
 static char hid_buf_idb[SERIALNO_BUF_LEN] = {0};
 
 //add by xzj to support DRM,including read SN,read userdefine data, auto SN,detect keybox
@@ -407,7 +408,74 @@ int rknand_sys_storage_test_hid(void)
     return 0;
 }
 
+int tinker_read_ppid(void)
+{
+    int count = 0;
+    memset(ppid_buf_eeprom,0,sizeof(ppid_buf_eeprom));
 
+    FILE* f;
+    f = fopen("/sys/bus/i2c/devices/2-0050/eeprom", "rb");
+    if (f == NULL) {
+        SLOGE("eeprom open fail %s\n", strerror(errno));
+        return -1;
+    }
+
+    fseek(f, 6, SEEK_SET);
+    count = fread(ppid_buf_eeprom, 15, 1, f);
+
+    if (fclose(f) != 0) {
+        SLOGE("Failed closing eeprom %s\n", strerror(errno));
+        return -1;
+    }
+
+    return 0;
+}
+
+int tinker2_read_ppid(void)
+{
+    int count = 0;
+    memset(ppid_buf_eeprom,0,sizeof(ppid_buf_eeprom));
+
+    FILE* f;
+    f = fopen("/sys/bus/i2c/devices/8-0050/eeprom", "rb");
+    if (f == NULL) {
+        SLOGE("eeprom open fail %s\n", strerror(errno));
+        return -1;
+    }
+
+    fseek(f, 6, SEEK_SET);
+    count = fread(ppid_buf_eeprom, 15, 1, f);
+
+    if (fclose(f) != 0) {
+        SLOGE("Failed closing eeprom %s\n", strerror(errno));
+        return -1;
+    }
+
+    return 0;
+}
+
+int tinker3_read_ppid(void)
+{
+    int count = 0;
+    memset(ppid_buf_eeprom,0,sizeof(ppid_buf_eeprom));
+
+    FILE* f;
+    f = fopen("/sys/bus/i2c/devices/2-0050/eeprom", "rb");
+    if (f == NULL) {
+        SLOGE("eeprom open fail %s\n", strerror(errno));
+        return -1;
+    }
+
+    fseek(f, 12, SEEK_SET);
+    count = fread(ppid_buf_eeprom, 15, 1, f);
+
+    if (fclose(f) != 0) {
+        SLOGE("Failed closing eeprom %s\n", strerror(errno));
+        return -1;
+    }
+
+    return 0;
+}
 
 int vendor_storage_read_sn(void)
 {
@@ -567,6 +635,28 @@ static int rmmod(const char *modname)
     if (ret != 0)
     SLOGE("Unable to unload driver module \"%s\": %s\n", modname, strerror(errno));
     return ret;
+}
+
+// return 0, which means invalid
+int is_ppid_valid(char* ppid)
+{
+    if ((strlen(ppid) < 6) || (strlen(ppid) > 20)) {
+        SLOGE("ppid is too short or too long, please check!");
+        return 0;
+    }
+    regex_t regex;
+    int ret = regcomp(&regex, SERIALNO_PATTERN, REG_EXTENDED);
+    if (ret != 0) {
+        regfree(&regex);
+        SLOGE("regex init failed!");
+        return 0;
+    }
+
+    regmatch_t pm[SERIALNO_COUNT];
+    memset(pm, 0, sizeof(regmatch_t) * SERIALNO_COUNT);
+    ret = regexec(&regex, ppid, SERIALNO_COUNT, pm, 0);
+    regfree(&regex);
+    return !ret == REG_NOMATCH;
 }
 
 // return 0, which means invalid
@@ -1004,13 +1094,26 @@ int main( int argc, char *argv[] )
     SLOGD("----------------running drmservice---------------");
     char prop_board_platform[PROPERTY_VALUE_MAX];
     char propbuf_copy_oem[PROPERTY_VALUE_MAX];
+    char prop_product_name[PROPERTY_VALUE_MAX];
     property_get("ro.board.platform", prop_board_platform, "");
     property_get("ro.boot.copy_oem", propbuf_copy_oem, "");
+    property_get("ro.product.name", prop_product_name, "");
 
     //get hid data
     rknand_sys_storage_test_hid();
     SLOGD("Get HID data:%s", hid_buf_idb);
     property_set("persist.vendor.sys.hid", hid_buf_idb[0] ? hid_buf_idb : "");
+
+    if(!strcmp(prop_product_name, "Tinker_Board_3") || !strcmp(prop_product_name,"Tinker_Board_3N") ||
+       !strcmp(prop_product_name, "Sanden_VM") || !strcmp(prop_product_name, "Sanden_CM"))
+        tinker3_read_ppid();
+    else if(!strcmp(prop_product_name,"Tinker_Board_2"))
+        tinker2_read_ppid();
+    else
+        tinker_read_ppid();
+
+    if(is_ppid_valid(ppid_buf_eeprom))
+        property_set("ro.vendor.ppid", ppid_buf_eeprom);
 
     if(SERIALNO_FROM_IDB)//read serialno form idb
     {
